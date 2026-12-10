@@ -1874,7 +1874,90 @@ function parseWmSize(text) {
   return m ? { w: parseInt(m[1], 10), h: parseInt(m[2], 10) } : null;
 }
 
+// ---- the account switch before a post (v0.5.25) ------------------------------------------------
+// One Android profile can hold several Instagram accounts; a post must go out from the one the job
+// names. The walk a VA does: own profile -> tap the username at the top -> the accounts sheet -> tap
+// the target's row -> back on the profile, whose title must now BE the target. Nothing is posted
+// unless that last read says so. Usernames never go into the trace (it is stored and shown).
+const SWITCH_STEP_MS = 15000;
+const SWITCH_FATAL = { login: 'login_required', checkpoint: 'challenge', challenge: 'challenge', suspended: 'account_blocked', disabled: 'account_blocked', no_account: 'login_required' };
+// The target's row on the accounts sheet: a written handle in the column above "Add account".
+function switcherRowTarget(nodesIn, target) {
+  const nodes = boxed(nodesIn);
+  const want = handleOf(target);
+  if (!want || !isSwitcher(nodes)) return null;
+  const anchor = first(nodes, /^add (instagram )?account$/i) || first(nodes, /^(go to )?accounts center$/i);
+  const rows = nodes.filter((n) => handleOf(n.text) === want && (!anchor || n.bounds.b <= anchor.bounds.t + 4))
+    .sort((a, b) => b.bounds.t - a.bounds.t);   // the lowest one: the sheet is drawn over the profile's title
+  return rows.length ? ig.tapTarget(nodes, rows[0]) : null;
+}
+// driver: igpost's driver (dump/tap/key/wait). Returns { ok, state: 'already'|'switched', trace } or
+// { ok:false, why, trace, accounts? }. why: login_required | challenge | account_blocked |
+// profile_not_reached | account_title_not_found | account_sheet_not_opened | account_not_in_profile |
+// account_switch_unconfirmed | bad_account.
+async function switchAccount(driver, target, opts) {
+  const o = opts || {};
+  const want = handleOf(target);
+  const now = driver.now || (() => Date.now());
+  const trace = [];
+  const note = (name, ok, matched) => trace.push({ name: 'account:' + name, ok, matched });
+  const fail = (why, extra) => { note('fail', false, why); return { ok: false, why, trace, ...(extra || {}) }; };
+  const dump = async () => ig.parseDump(await driver.dump());
+  const cls = (nodes) => classifyScreen(nodes, { appPkg: o.appPkg || IG_PKG });
+  if (!want) return fail('bad_account');
+  // Own profile, through pop-ups. Returns { nodes } or { why }.
+  const toProfile = async () => {
+    const t0 = now();
+    while (now() - t0 < SWITCH_STEP_MS) {
+      const nodes = await dump();
+      const c = cls(nodes);
+      if (SWITCH_FATAL[c.kind]) return { why: SWITCH_FATAL[c.kind] };
+      if (c.kind === 'profile' && c.detail.own) return { nodes };
+      if (c.kind === 'popup' && c.detail.target) { const t = ig.tapTarget(nodes, c.detail.target); await driver.tap(t.cx, t.cy); note('dismiss', true, c.detail.label || 'pop-up'); }
+      else if (['promo_back', 'other_app', 'switcher', 'notice'].includes(c.kind)) await driver.key('back');
+      else { const p = profileTab(nodes); if (p) await driver.tap(p.cx, p.cy); }
+      await driver.wait(2000);
+    }
+    return { why: 'profile_not_reached' };
+  };
+  const p = await toProfile();
+  if (!p.nodes) return fail(p.why);
+  const cur = headerUsername(boxed(p.nodes), size(p.nodes).h).username;
+  if (cur === want) { note('check', true, 'already on the account'); return { ok: true, state: 'already', trace }; }
+  note('check', true, cur ? 'on another account' : 'title not read');
+  const title = titleTarget(p.nodes, '');
+  if (!title) return fail('account_title_not_found');
+  await driver.tap(title.cx, title.cy);
+  note('title', true, 'tapped the username');
+  let sheet = null;
+  for (const t0 = now(); now() - t0 < 8000;) {
+    await driver.wait(1200);
+    const nodes = await dump();
+    if (cls(nodes).kind === 'switcher') { sheet = nodes; break; }
+  }
+  if (!sheet) { await driver.key('back'); return fail('account_sheet_not_opened'); }
+  const row = switcherRowTarget(sheet, want);
+  if (!row) {
+    const n = parseSwitcher(sheet, cur).length;
+    await driver.key('back');
+    return fail('account_not_in_profile', { accounts: n });
+  }
+  await driver.tap(row.cx, row.cy);
+  note('pick', true, 'tapped the account on the sheet');
+  await driver.wait(3000);
+  // Confirm: the profile's title must be the target (an account switch can take a few seconds).
+  for (const t0 = now(); now() - t0 < SWITCH_STEP_MS;) {
+    const q = await toProfile();
+    if (!q.nodes) return fail(q.why);
+    if (headerUsername(boxed(q.nodes), size(q.nodes).h).username === want) { note('confirm', true, 'the profile shows the account'); return { ok: true, state: 'switched', trace }; }
+    await driver.wait(2000);
+  }
+  return fail('account_switch_unconfirmed');
+}
+
 module.exports = {
+  // v0.5.25: the account switch before a post
+  switchAccount, switcherRowTarget,
   // what a screen is, and what is on it
   classifyScreen, parseNotice, noticeCloseTarget, parseProfileHeader, parseSwitcher, parseLoginRemembered,
   parseDashboard, parseOverview, parseAudience, parsePct, parseDate, parseRange, statusFor, handleOf,

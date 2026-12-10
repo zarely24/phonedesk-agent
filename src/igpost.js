@@ -171,6 +171,10 @@ const FLOW_REEL = [
 //   open link in this profile -> Use audio -> camera with that sound -> gallery -> newest -> Add ->
 //   Next -> caption -> Share
 const FLOW_REEL_WITH_AUDIO = [
+  // v0.5.25: the playing song keeps the sound page moving, and a moving screen is one uiautomator
+  // cannot read. core.js sends the media PAUSE key before this flow; this taps the page's own pause
+  // button too when the read shows it. Optional: a page that never played needs no pause.
+  { name: 'audio-pause', find: [{ desc: /^pause/i }, { id: /play_pause|pause_button|audio_player_play/ , desc: /pause/i }], action: 'tap', optional: true, settle: 1200, timeout: 4000 },
   { name: 'audio-page', find: [{ text: /^use audio$/i }, { desc: /^use audio$/i }, { text: /use audio/i }, { desc: /use audio/i }, { id: /use_in_camera_button|use_audio|audio_page_cta/ }], action: 'tap', settle: 4000, timeout: 20000, fallback: 'primary-button' },
   { name: 'camera-gallery', find: [{ id: /gallery_grid_item_thumbnail|camera_gallery_button|gallery_button|clips_gallery/ }, { desc: /^(open gallery|gallery|add from gallery|camera roll)/i }, { desc: /gallery/i }, { desc: /thumbnail/i }], action: 'tap', settle: 2500 },
   { name: 'gallery-newest', find: [{ id: /gallery_grid_item_thumbnail|gallery_grid_item_selection|media_thumbnail|gallery_item/ }, { desc: /^(video|photo) thumbnail/i }, { desc: /thumbnail/i }], action: 'tap', optional: true, settle: 2500, timeout: 6000 },

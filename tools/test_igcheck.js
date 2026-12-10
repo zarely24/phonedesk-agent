@@ -1645,6 +1645,36 @@ const kind = (xml) => ck.classifyScreen(P(xml)).kind;
     } finally { global.setTimeout = REAL; }
   }
 
+  // ---- v0.5.25: the account switch before a post ----
+  {
+    const PROFILE_LB = screen(T('lucy.backup2', 43, 174, 444, 234, { id: 'action_bar_title', click: true }), PROFILE_BODY_K, NAV);
+    const fake = (screens, onTap) => {
+      let cur = screens.start, clock = 0;
+      const taps = [];
+      return { taps, now: () => clock, wait: async (ms) => { clock += ms; }, dump: async () => { clock += 300; return screens[cur]; },
+        key: async () => { cur = screens.back || cur; }, tap: async (x, y) => { taps.push([x, y]); cur = onTap(cur, x, y) || cur; } };
+    };
+    const sc = { start: 'k', k: PROFILE_K, sheet: SWITCHER_L, lb: PROFILE_LB, back: 'k' };
+    const walk = (cur, x, y) => (cur === 'k' && y < 240 ? 'sheet' : cur === 'sheet' && y > 1640 && y < 1720 ? 'lb' : null);
+    let d = fake(sc, walk);
+    let r = await ck.switchAccount(d, '@Lucy.Backup2');
+    check('switchAccount: title -> sheet -> the target\'s row -> profile title confirmed', [r.ok, r.state, d.taps.length], [true, 'switched', 2]);
+    check('switchAccount: no usernames in the trace', JSON.stringify(r.trace).includes('lucy'), false);
+    d = fake({ ...sc, start: 'lb' }, walk);
+    r = await ck.switchAccount(d, 'lucy.backup2');
+    check('switchAccount: already on the account = no tap', [r.ok, r.state, d.taps.length], [true, 'already', 0]);
+    d = fake(sc, walk);
+    r = await ck.switchAccount(d, 'nobody.here');
+    check('switchAccount: an account not on the sheet fails, nothing else tapped', [r.ok, r.why, d.taps.length], [false, 'account_not_in_profile', 1]);
+    d = fake(sc, (cur, x, y) => (cur === 'k' && y < 240 ? 'sheet' : cur === 'sheet' ? 'k' : null));
+    r = await ck.switchAccount(d, 'lucy.backup2');
+    check('switchAccount: the title never changes = not confirmed (never posts from the wrong account)', [r.ok, r.why], [false, 'account_switch_unconfirmed']);
+    d = fake({ start: 'f', f: LOGIN_FORM }, () => null);
+    r = await ck.switchAccount(d, 'lucy.backup2');
+    check('switchAccount: logged out = login_required (no retry)', [r.ok, r.why], [false, 'login_required']);
+    check('switchAccount: a bad name is refused', (await ck.switchAccount(fake(sc, walk), 'not a name!')).why, 'bad_account');
+  }
+
   console.log(fail ? `\n${fail} of ${n} check(s) FAILED` : `\nall ${n} checks passed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

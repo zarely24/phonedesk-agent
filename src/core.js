@@ -2547,7 +2547,24 @@ class AgentCore extends EventEmitter {
         await wait(1500);
       }
       if (await viewerOpened()) return reply({ ok: false, state: 'device_busy', error: 'a viewer opened during the post' });
-      // 3) Instagram, in this profile: straight to the audio page when the job carries one
+      // 3) v0.5.25: the Instagram ACCOUNT the job names, when the profile holds several. Switched on
+      // the profile page before anything else (a sound link opens in whichever account is active).
+      const account = String(m.account || '').trim().replace(/^@/, '').toLowerCase();
+      let accountSwitch = null;
+      if (account) {
+        await this._startApp(serial, uid, pkg);
+        await wait(4000);
+        driver = this._igDriver(serial, account);
+        accountSwitch = await igcheck.switchAccount(driver, account, { appPkg: pkg });
+        log(`account: ${accountSwitch.ok ? accountSwitch.state : 'FAILED ' + accountSwitch.why}`);
+        if (!accountSwitch.ok) {
+          const out = { ok: false, state: 'failed', step: 'account', why: accountSwitch.why, trace: accountSwitch.trace, agent_version: this.appVersion || AGENT_VERSION };
+          if (m.evidence !== false) { const png = await driver.screenshot(); if (png && png.length) out.screenshot_b64 = png.toString('base64'); }
+          return reply(out);
+        }
+        if (await viewerOpened()) return reply({ ok: false, state: 'device_busy', error: 'a viewer opened during the post' });
+      }
+      // 4) Instagram, in this profile: straight to the audio page when the job carries one
       const audio = String(m.audio_url || '').trim();
       if (audio && /^https?:\/\/(www\.)?instagram\.com\/[^\s\x00-\x1f\x7f]*$/i.test(audio)) {
         // The link is opened INSIDE Instagram only (v0.5.14). Until 0.5.13 a failed open fell back to
@@ -2561,12 +2578,16 @@ class AgentCore extends EventEmitter {
         if (bad(r)) r = await this._adbLong(serial, ['shell', 'am', 'start', '--user', String(uid), '-n', `${pkg}/com.instagram.url.UrlHandlerActivity`, '-d', this._shq(audio)], 10000).catch((e) => 'Error ' + e);
         if (bad(r)) throw new Error('Instagram would not open the sound link: ' + String(r).trim().slice(0, 160));
         log('opened the audio link in Instagram');
-      } else {
+        // v0.5.25: stop the song before the screen is read - a playing sound page never reads.
+        await wait(3500);
+        await this._adbLong(serial, ['shell', 'input', 'keyevent', '127'], 5000).catch(() => {});   // KEYCODE_MEDIA_PAUSE
+        await wait(500);
+      } else if (!account) {
         await this._startApp(serial, uid, pkg);
       }
       await wait(4000);
-      // 4) the flow
-      driver = this._igDriver(serial, username);
+      // 5) the flow
+      driver = this._igDriver(serial, account || username);
       // v0.5.14: words Instagram itself writes on the reel, at the owner's spot (shares of the reel).
       const overlayText = igpost.overlayForDevice(m.text || '');
       const overlay = overlayText ? { text: overlayText, x: Number(m.text_x), y: Number(m.text_y) } : null;
@@ -2575,7 +2596,7 @@ class AgentCore extends EventEmitter {
       const caption = igpost.captionForDevice(m.caption || '', 2000);
       let textShot = null;   // a test run with text: the editor with the text on the clip is the picture that matters
       const result = await igpost.run(driver, flow, {
-        caption, mode, username, overlay, appPkg: pkg,
+        caption, mode, username: account || username, overlay, appPkg: pkg,
         onStep: async (step, label) => {
           log(`step ${step.name}: ${label}`);
           if (mode === 'capture' && step.name === 'text-place' && m.evidence !== false) { await wait(1000); textShot = await driver.screenshot(); }
@@ -2584,7 +2605,7 @@ class AgentCore extends EventEmitter {
       });
       delete result.nodes;
       if (await viewerOpened() && result.state !== 'shared') result.state = 'aborted';
-      const out = { ok: result.ok, state: result.state, step: result.step, why: result.why || '', trace: result.trace, screen: result.screen,
+      const out = { ok: result.ok, state: result.state, step: result.step, why: result.why || '', trace: (accountSwitch ? accountSwitch.trace : []).concat(result.trace || []), screen: result.screen,
         flow: (audio ? 'audio' : 'gallery') + (overlay ? '+text' : ''), gallery: landed,
         agent_version: this.appVersion || AGENT_VERSION };   // v0.5.20: which app ran it (2026-11-13: was it the fixed one?)
       if (result.pkg) out.pkg = result.pkg;

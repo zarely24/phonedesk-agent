@@ -4,6 +4,7 @@
 const ig = require('../src/igpost');
 
 let fail = 0;
+const ap = (r) => r.trace.find((t) => !t.name.startsWith("audio-pause"));   // v0.5.25: the optional pause step comes first
 const check = (name, got, want) => {
   const ok = JSON.stringify(got) === JSON.stringify(want);
   if (!ok) fail++;
@@ -141,7 +142,7 @@ function fakeDriver(screens) {
   {
     const d = fakeDriver([AUDIO_PAGE, CAMERA, GALLERY, GALLERY, EDITOR, SHARE_SHEET, SHARE_SHEET, SHARED]);
     const r = await ig.run(d, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post' });
-    check('audio flow: Use audio -> gallery -> newest -> ... -> shared', [r.state, r.trace[0].name, r.trace[0].matched.includes('use audio')], ['shared', 'audio-page', true]);
+    check('audio flow: Use audio -> gallery -> newest -> ... -> shared', [r.state, ap(r).name, ap(r).matched.includes('use audio')], ['shared', 'audio-page', true]);
   }
   // ---------- v0.5.18: the sound page cannot be read (2026-11-11, phone 40, two test runs) ----------
   // Its previews keep playing, uiautomator never gets an idle screen and the dump comes back empty;
@@ -169,7 +170,7 @@ function fakeDriver(screens) {
     d.primaryButton = async () => pngscan.primaryButton(shot);
     const r = await ig.run(d, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post' });
     check('an unreadable sound page: the button is tapped off the screenshot and the post goes on',
-      [r.state, r.trace[0].name, r.trace[0].matched.startsWith('the blue button on a screenshot'), d.taps[0]], ['shared', 'audio-page', true, [b.x, b.y]]);
+      [r.state, ap(r).name, ap(r).matched.startsWith('the blue button on a screenshot'), d.taps[0]], ['shared', 'audio-page', true, [b.x, b.y]]);
     const d2 = fakeDriver([EMPTY, EMPTY]);
     d2.primaryButton = async () => null;
     const r2 = await ig.run(d2, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post' });
@@ -182,7 +183,7 @@ function fakeDriver(screens) {
     d4.primaryButton = async () => pngscan.primaryButton(shot);
     const r4 = await ig.run(d4, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post', appPkg: 'com.instagram.android' });
     check('a read that is the home screen, not Instagram: the button is tapped off the screenshot',
-      [r4.state, r4.trace[0].matched.startsWith('the blue button on a screenshot'), d4.taps[0]], ['shared', true, [b.x, b.y]]);
+      [r4.state, ap(r4).matched.startsWith('the blue button on a screenshot'), d4.taps[0]], ['shared', true, [b.x, b.y]]);
     const d5 = fakeDriver([LAUNCHER, LAUNCHER]);
     d5.primaryButton = async () => null;           // a real home screen: no big blue button on it
     const r5 = await ig.run(d5, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post', appPkg: 'com.instagram.android' });
@@ -201,7 +202,7 @@ function fakeDriver(screens) {
     d6.primaryButton = async () => pngscan.primaryButton(shot);
     const r6 = await ig.run(d6, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post', appPkg: 'com.instagram.android' });
     check('readable Instagram, button never in the dump: the screenshot fallback fires too',
-      [r6.state, r6.trace[0].matched.startsWith('the blue button on a screenshot'), d6.taps[0]], ['shared', true, [b.x, b.y]]);
+      [r6.state, ap(r6).matched.startsWith('the blue button on a screenshot'), d6.taps[0]], ['shared', true, [b.x, b.y]]);
     // ...but a pop-up on the screen is dismissed FIRST, never mistaken for the button by the scan
     const IG_POPUP = screen({ id: 'com.instagram.android:id/tab_bar', bounds: [0, 2200, 1080, 2400] },
                              { text: 'Turn on notifications?', bounds: [100, 900, 980, 1000] },
@@ -210,7 +211,7 @@ function fakeDriver(screens) {
     d7.primaryButton = async () => pngscan.primaryButton(shot);
     const r7 = await ig.run(d7, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post', appPkg: 'com.instagram.android' });
     check('a pop-up is dismissed first; only clean reads feed the screenshot fallback',
-      [r7.state, r7.trace[0].name, d7.taps[1]], ['shared', 'audio-page:dismiss', [b.x, b.y]]);
+      [r7.state, r7.trace[0].name.endsWith(":dismiss"), d7.taps[1]], ['shared', true, [b.x, b.y]]);
   }
   // ---------- whoami flow ----------
   {
