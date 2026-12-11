@@ -174,8 +174,12 @@ const FLOW_REEL_WITH_AUDIO = [
   // v0.5.25: the playing song keeps the sound page moving, and a moving screen is one uiautomator
   // cannot read. core.js sends the media PAUSE key before this flow; this taps the page's own pause
   // button too when the read shows it. Optional: a page that never played needs no pause.
-  { name: 'audio-pause', find: [{ desc: /^pause/i }, { id: /play_pause|pause_button|audio_player_play/ , desc: /pause/i }], action: 'tap', optional: true, settle: 1200, timeout: 4000 },
-  { name: 'audio-page', find: [{ text: /^use audio$/i }, { desc: /^use audio$/i }, { text: /use audio/i }, { desc: /use audio/i }, { id: /use_in_camera_button|use_audio|audio_page_cta/ }], action: 'tap', settle: 4000, timeout: 20000, fallback: 'primary-button' },
+  // v0.5.26 (2026-12-11, run 9cfd0e04 on phone 12): while the song plays the read comes back EMPTY,
+  // so neither step could find anything. What a person does: tap the album art (top left) to pause,
+  // then "Use audio" below the title. `fixedTap` = those spots as fractions of the screen, tapped only
+  // when the screen cannot be read; the next step (the camera's gallery) proves the tap worked.
+  { name: 'audio-pause', find: [{ desc: /^pause/i }, { id: /play_pause|pause_button|audio_player_play/ , desc: /pause/i }], action: 'tap', optional: true, settle: 1500, timeout: 4000, fixedTap: { x: 0.14, y: 0.17, after: 1 } },
+  { name: 'audio-page', find: [{ text: /^use audio$/i }, { desc: /^use audio$/i }, { text: /use audio/i }, { desc: /use audio/i }, { id: /use_in_camera_button|use_audio|audio_page_cta/ }], action: 'tap', settle: 4000, timeout: 20000, fallback: 'primary-button', fixedTap: { x: 0.27, y: 0.28, after: 3 } },
   { name: 'camera-gallery', find: [{ id: /gallery_grid_item_thumbnail|camera_gallery_button|gallery_button|clips_gallery/ }, { desc: /^(open gallery|gallery|add from gallery|camera roll)/i }, { desc: /gallery/i }, { desc: /thumbnail/i }], action: 'tap', settle: 2500 },
   { name: 'gallery-newest', find: [{ id: /gallery_grid_item_thumbnail|gallery_grid_item_selection|media_thumbnail|gallery_item/ }, { desc: /^(video|photo) thumbnail/i }, { desc: /thumbnail/i }], action: 'tap', optional: true, settle: 2500, timeout: 6000 },
   { name: 'add-or-next', find: [{ text: /^(add|next)$/i }, { desc: /^(add|next)$/i }, { id: /next_button|clips_right_action_button|right_action_button|action_bar_button_action/ }], action: 'tap', settle: 4000 },
@@ -301,7 +305,7 @@ async function run(driver, flow, opts) {
     }
     // Look for a candidate, dismissing pop-ups in between, until the step's timeout.
     const limit = step.timeout || STEP_TIMEOUT_MS;
-    let hit = null, dismissed = 0, backs = 0, fatal = null, emptyReads = 0, igMisses = 0, shotTap = null;
+    let hit = null, dismissed = 0, backs = 0, fatal = null, emptyReads = 0, blankReads = 0, igMisses = 0, shotTap = null;
     while (true) {
       await dump();
       if (capture) screens.push({ at: step.name, ...describe(nodes, o.username) });
@@ -321,9 +325,14 @@ async function run(driver, flow, opts) {
       // screen does not have, so a real home screen still fails as before.
       const notApp = !!(o.appPkg && pkgNow && pkgNow !== o.appPkg && !/permissioncontroller|packageinstaller|^android$|systemui/.test(pkgNow));
       if (!nodes.length || notApp) emptyReads++; else emptyReads = 0;
+      blankReads = nodes.length ? 0 : blankReads + 1;   // truly empty only: a home-screen read never gets a blind tap
       if (step.fallback === 'primary-button' && emptyReads >= 2 && driver.primaryButton) {
         const b = await driver.primaryButton();
         if (b) { shotTap = b; break; }
+      }
+      if (step.fixedTap && blankReads >= (step.fixedTap.after || 1) && driver.size) {
+        const sz = await driver.size();
+        if (sz && sz.w && sz.h) { shotTap = { x: Math.round(sz.w * step.fixedTap.x), y: Math.round(sz.h * step.fixedTap.y), fixed: true }; break; }
       }
       if (!away || sysDialog) {
         fatal = findAny(nodes, FATAL.map((f) => ({ text: f.text })));
@@ -361,7 +370,9 @@ async function run(driver, flow, opts) {
     }
     if (!hit && shotTap) {
       await driver.tap(shotTap.x, shotTap.y);
-      trace.push({ name: step.name, ok: true, matched: `the blue button on a screenshot (the dump ${emptyReads >= 2 ? 'could not read the screen' : 'never showed it'}), tapped at ${shotTap.x},${shotTap.y}`, ms: now() - t0 });
+      trace.push({ name: step.name, ok: true, matched: shotTap.fixed
+        ? `a fixed spot (${Math.round(step.fixedTap.x * 100)}% across, ${Math.round(step.fixedTap.y * 100)}% down: the screen could not be read), tapped at ${shotTap.x},${shotTap.y}`
+        : `the blue button on a screenshot (the dump ${emptyReads >= 2 ? 'could not read the screen' : 'never showed it'}), tapped at ${shotTap.x},${shotTap.y}`, ms: now() - t0 });
       await driver.wait(step.settle || 1500);
       continue;
     }

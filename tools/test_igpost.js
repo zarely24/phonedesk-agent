@@ -166,6 +166,7 @@ function fakeDriver(screens) {
     check('not a PNG -> null', pngscan.primaryButton(Buffer.from('nope')), null);
 
     const EMPTY = '';
+    const LAUNCHER_PRE = screen({ text: 'Gallery', pkg: 'com.android.launcher3', bounds: [0, 0, 200, 100] });
     const d = fakeDriver([EMPTY, CAMERA, GALLERY, GALLERY, EDITOR, SHARE_SHEET, SHARE_SHEET, SHARED]);
     d.primaryButton = async () => pngscan.primaryButton(shot);
     const r = await ig.run(d, ig.FLOW_REEL_WITH_AUDIO, { caption: 'with sound', mode: 'post' });
@@ -176,6 +177,26 @@ function fakeDriver(screens) {
     const r2 = await ig.run(d2, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post' });
     check('unreadable and no button on the screenshot either: still element_not_found, nothing tapped',
       [r2.state, r2.why, r2.step, d2.taps.length], ['failed', 'element_not_found', 'audio-page', 0]);
+    // v0.5.26: 2026-12-11, run 9cfd0e04 (phone 12): the read stays EMPTY while the song plays and the
+    // screenshot has no wide blue button. A person's taps: album art (pause), then "Use audio".
+    const dFx = fakeDriver([EMPTY, EMPTY, CAMERA, GALLERY, GALLERY, EDITOR, SHARE_SHEET, SHARE_SHEET, SHARED]);
+    dFx.primaryButton = async () => null;
+    dFx.size = async () => ({ w: 1080, h: 2400 });
+    const rFx = await ig.run(dFx, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post' });
+    check('empty reads, no blue button: album art tapped to pause, then "Use audio" by its fixed spot',
+      [rFx.state, dFx.taps[0], dFx.taps[1], rFx.trace[0].matched.startsWith('a fixed spot'), ap(rFx).matched.startsWith('a fixed spot')],
+      ['shared', [151, 408], [292, 672], true, true]);
+    const dFx2 = fakeDriver([EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY]);
+    dFx2.primaryButton = async () => null;
+    dFx2.size = async () => ({ w: 1080, h: 2400 });
+    const rFx2 = await ig.run(dFx2, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post' });
+    check('the fixed "Use audio" tap missed (no camera after it): fails at camera-gallery, nothing shared',
+      [rFx2.state, rFx2.step], ['failed', 'camera-gallery']);
+    const dFx3 = fakeDriver([LAUNCHER_PRE, LAUNCHER_PRE]);
+    dFx3.primaryButton = async () => null;
+    dFx3.size = async () => ({ w: 1080, h: 2400 });
+    const rFx3 = await ig.run(dFx3, ig.FLOW_REEL_WITH_AUDIO, { caption: 'c', mode: 'post', appPkg: 'com.instagram.android' });
+    check('a home-screen read gets no blind fixed tap', [rFx3.state, dFx3.taps.length], ['failed', 0]);
     // v0.5.20: 2026-11-13, phone 40 - the read came back as the HOME SCREEN (launcher) while the
     // sound page was in front: the screenshot fallback must fire for that too.
     const LAUNCHER = screen({ text: 'Gallery', pkg: 'com.android.launcher3', bounds: [0, 0, 200, 100] }, { text: 'Camera', pkg: 'com.android.launcher3', bounds: [200, 0, 400, 100] });

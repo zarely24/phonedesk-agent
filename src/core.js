@@ -2446,6 +2446,7 @@ class AgentCore extends EventEmitter {
     return {
       dump: () => self._uiDump(serial),
       primaryButton: () => self._primaryButton(serial),
+      size: () => self._checkSize(serial),     // v0.5.26: for the fixed-spot taps on an unreadable screen
       tap: (x, y) => self._adbLong(serial, ['shell', 'input', 'tap', String(Math.round(x)), String(Math.round(y))], 8000),
       type: async (text) => {
         // `input text` in chunks: one long argument trips the device shell's line limit and %s
