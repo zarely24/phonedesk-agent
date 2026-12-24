@@ -45,10 +45,18 @@ win:
   target: nsis
   artifactName: "PhoneDesk-Setup.exe"
 mac:
-  target: dmg
+  # One universal build (Apple Silicon + Intel). The zip is what electron-updater installs on Mac;
+  # the dmg is for first installs. Both are listed in latest-mac.yml.
+  target:
+    - target: dmg
+      arch: universal
+    - target: zip
+      arch: universal
   category: public.app-category.utilities
-  artifactName: "PhoneDesk.dmg"
+  artifactName: "PhoneDesk.${ext}"
   identity: null
+  # resources/adb/mac/adb is already a universal binary: copy it as-is instead of lipo-merging.
+  x64ArchFiles: "Contents/Resources/adb/mac/adb"
 nsis:
   oneClick: true
   perMachine: false
