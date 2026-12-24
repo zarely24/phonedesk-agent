@@ -92,6 +92,7 @@ function postBytes(url, buf, headers, timeoutMs = 60000) {
 
 /** adb install-multiple limit. A fresh 110 MB install takes ~45 s on the farm, but re-installing over a
     copy the phone already had took 8-13 min on two Pixel 6a; 10 min (v0.5.6) cut the first one off. */
+const PHONES_AT_ONCE = 8;   // phones read over adb at the same moment by the connect wave and the heartbeats (v0.5.27)
 const INSTALL_LIMIT_MS = 25 * 60 * 1000;
 
 class AgentCore extends EventEmitter {
@@ -156,7 +157,12 @@ class AgentCore extends EventEmitter {
       socket. Best-effort and SILENT - it must never emit a log itself or it would feed back on itself. */
   forwardLog(line) {
     const msg = JSON.stringify({ op: 'log', line: String(line).slice(0, 2000) });
-    Object.keys(this.devices).forEach((serial) => {
+    // v0.5.27: a line about one phone goes to that phone's log only. Every line on every socket is
+    // phones x phones messages when a whole computer reconnects (60 x 60). General lines, and lines
+    // about a phone whose own socket is gone, still go to all.
+    const all = Object.keys(this.devices);
+    const own = all.filter((s) => String(line).includes(s) && this.devices[s].ws && this.devices[s].ws.readyState === 1);
+    (own.length ? own : all).forEach((serial) => {
       const ws = this.devices[serial].ws;
       if (ws && ws.readyState === 1) { try { ws.send(msg); } catch {} }
     });
@@ -184,6 +190,25 @@ class AgentCore extends EventEmitter {
         try { err.stderr = String(stderr || '').trim(); err.message = AgentCore._adbErrText(err, stderr, timeoutMs); } catch {}
         reject(err);
       });
+    });
+  }
+  /** v0.5.27: run fn when fewer than PHONES_AT_ONCE others are running, in order of arrival. With 60
+      phones on one computer the connect wave would start hundreds of adb processes in one second, run
+      into the 8 s timeout and report healthy phones as "not answering". The timeout only starts
+      when adb does, so waiting here costs nothing. For the periodic / on-connect reads, never for
+      something a person is waiting on. */
+  _inTurn(fn) {
+    const q = this._turns || (this._turns = { running: 0, waiting: [] });
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        q.running++;
+        Promise.resolve().then(fn).then(resolve, reject).finally(() => {
+          q.running--;
+          const next = q.waiting.shift();
+          if (next) next();
+        });
+      };
+      if (q.running < PHONES_AT_ONCE) run(); else q.waiting.push(run);
     });
   }
   /** One line about a failed adb call: adb's own complaint, or that the phone never answered. Pure. */
@@ -541,7 +566,7 @@ class AgentCore extends EventEmitter {
       return;
     }
     this.emit('log', `set_charge_policy (${serial}) -> ${JSON.stringify(pol)}`);
-    this._applyChargePolicy(serial).catch(() => {}).then(() => this._sendMeta(serial, ws));
+    this._inTurn(() => this._applyChargePolicy(serial)).catch(() => {}).then(() => this._sendMeta(serial, ws));
   }
   /** Reply with a fresh meta payload on the given socket. Always the async reader: the blocking
       _metaPayload (3 execFileSync calls) was what every profile switch / rename / policy push paid. */
@@ -1437,8 +1462,8 @@ class AgentCore extends EventEmitter {
       this.emit('status', { serial, state: 'online' });
       const sendMeta = (full) => {
         // Async: _metaPayload's synchronous adb calls used to stall every phone's video (see _adbAsync).
-        this._metaPayloadAsync(serial, full)
-          .then((data) => { try { ws.send(JSON.stringify({ op: 'meta', data })); } catch {} })
+        this._inTurn(() => (ws.readyState === 1 ? this._metaPayloadAsync(serial, full) : null))
+          .then((data) => { try { if (data) ws.send(JSON.stringify({ op: 'meta', data })); } catch {} })
           .catch(() => {});
       };
       sendMeta(true);                       // first beat: full (battery + fresh user list)
@@ -1447,7 +1472,7 @@ class AgentCore extends EventEmitter {
       // doing it here too means the limit holds even if that message is missed).
       try {
         const saved = (this._loadTokens()[serial] || {}).chargePolicy;
-        if (saved) { dev.chargePolicy = saved; this._applyChargePolicy(serial).catch(() => {}); }
+        if (saved) { dev.chargePolicy = saved; this._inTurn(() => this._applyChargePolicy(serial)).catch(() => {}); }
       } catch {}
       let beat = 0;
       // Battery every 30s (it is a dashboard number, not telemetry), full profile list every 60s.
