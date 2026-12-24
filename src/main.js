@@ -131,6 +131,53 @@ function newerVersion(tag) {
   for (let i = 0; i < 3; i++) { if ((a[i] || 0) > (b[i] || 0)) return true; if ((a[i] || 0) < (b[i] || 0)) return false; }
   return false;
 }
+/** Mac (unsigned, so it cannot install itself): a pop-up that comes to the front with a Download button,
+    plus a desktop notification, repeated every 2 hours until they download it. Only once the release
+    really has its Mac dmg (the Windows half of a release is often published first). */
+let macPromptTimer = null;
+let macPromptVersion = '';
+function promptForMacUpdate(u) {
+  const title = 'PhoneDesk update available';
+  const body = `Version ${u.version} is out (you have ${app.getVersion()}).`;
+  const steps = 'Click Download, open the file, and drag PhoneDesk into Applications (choose Replace). ' +
+    'Then open PhoneDesk again: the phones reconnect on their own.';
+  const download = () => {
+    if (macPromptTimer) { clearInterval(macPromptTimer); macPromptTimer = null; }
+    shell.openExternal(u.url || MAC_DMG_URL);
+  };
+  if (macPromptVersion !== u.version) {               // a desktop notification once per version
+    try {
+      if (Notification.isSupported()) {
+        const n = new Notification({ title, body: body + ' Click to download.' });
+        n.on('click', download);
+        n.show();
+      }
+    } catch {}
+  }
+  const showDialog = () => {
+    if (updatePromptOpen) return;
+    updatePromptOpen = true;
+    try { app.focus({ steal: true }); } catch {}
+    dialog.showMessageBox({
+      type: 'info',
+      title,
+      message: title,
+      detail: body + '\n\n' + steps,
+      buttons: ['Download update', 'Remind me later'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    }).then((r) => {
+      updatePromptOpen = false;
+      if (r.response === 0) download();
+    }).catch(() => { updatePromptOpen = false; });
+  };
+  if (macPromptVersion === u.version && macPromptTimer) return;   // already reminding about this one
+  macPromptVersion = u.version;
+  showDialog();
+  if (macPromptTimer) clearInterval(macPromptTimer);
+  macPromptTimer = setInterval(showDialog, 2 * 3600 * 1000);
+}
 function checkMacUpdate() {
   const req = https.get({
     hostname: 'api.github.com', path: `/repos/${UPDATE_REPO}/releases/latest`,
@@ -140,8 +187,14 @@ function checkMacUpdate() {
     res.on('data', (c) => (body += c));
     res.on('end', () => {
       try {
-        const tag = JSON.parse(body).tag_name;
-        if (tag && newerVersion(tag)) announceUpdate({ ready: false, version: tag.replace(/^v/, '') });
+        const rel = JSON.parse(body);
+        const tag = rel.tag_name;
+        const dmg = (rel.assets || []).find((a) => a && a.name === 'PhoneDesk.dmg');
+        if (tag && dmg && newerVersion(tag)) {
+          const u = { ready: false, version: tag.replace(/^v/, ''), url: dmg.browser_download_url };
+          announceUpdate(u);
+          promptForMacUpdate(u);
+        }
       } catch {}
     });
   });
@@ -233,7 +286,7 @@ ipcMain.handle('set-recovery-settings', (_e, s) => {
 ipcMain.handle('install-update', () => {
   try { require('electron-updater').autoUpdater.quitAndInstall(); } catch (e) { fileLog('quitAndInstall:', e && e.message); }
 });
-ipcMain.handle('open-update', () => shell.openExternal(MAC_DMG_URL));
+ipcMain.handle('open-update', () => shell.openExternal((pendingUpdate && pendingUpdate.url) || MAC_DMG_URL));
 
 // ---- Instagram diagnostic launcher (Phase-1, MANUAL only) ---------------------------------------
 // Isolated from streaming/pairing: if any of this fails, the rest of the agent is unaffected. Nothing
