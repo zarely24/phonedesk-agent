@@ -29,8 +29,10 @@ const PTS_MASK = (1n << 61n) - 1n;
 
 /** The modern server jar this project ships (resources/scrcpy/). Overridable for diagnostics. */
 function bundledJar() {
-  return process.env.SCRCPY5_SERVER ||
-    path.join(__dirname, '..', 'resources', 'scrcpy', 'scrcpy-server-v' + SERVER_VERSION);
+  // Installed app: electron-builder puts it beside app.asar (extraResources), never inside it, where
+  // adb could not read it anyway. Until v0.5.29 this looked inside, so an installed agent never found it.
+  const dir = __dirname.includes('app.asar') ? process.resourcesPath : path.join(__dirname, '..', 'resources');
+  return process.env.SCRCPY5_SERVER || path.join(dir, 'scrcpy', 'scrcpy-server-v' + SERVER_VERSION);
 }
 
 /**

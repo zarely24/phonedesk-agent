@@ -13,6 +13,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const instagram = require('./instagram');   // Instagram account-status classifier (pure/testable)
+const audio = require('./audio');   // v0.5.29: Listen (phone sound to the browser, speaker silent)
 const congestion = require('./congestion'); // v0.5.8: per-tunnel queue watchdog (drop stale video, force a keyframe)
 const igpost = require('./igpost');         // v0.5.9: post a reel / read the username on the phone itself (pure, data-driven steps)
 const igstats = require('./igstats');       // v0.5.12: followers / dashboard views / reel plays in the same whoami visit (pure)
@@ -1709,6 +1710,11 @@ class AgentCore extends EventEmitter {
     let counted = true;
     const uncount = () => { if (counted) { counted = false; this._openTunnels = Math.max(0, (this._openTunnels || 1) - 1); } };
     const tunnel = new WebSocket(`${this.wsBase}/ws/agent-stream?token=${encodeURIComponent(token)}&stream_id=${encodeURIComponent(streamId)}`);
+    if (audio.wantsAudio(query)) {                          // v0.5.29: sound only, see src/audio.js
+      tunnel.addEventListener('close', uncount); tunnel.addEventListener('error', uncount);
+      audio.listen(this, serial, tunnel);
+      return;
+    }
     // The viewer's query selects the ws-scrcpy endpoint: device list = `action=multiplex`; live video =
     // `action=proxy-adb&remote=...&udid=<serial>`. The udid in the query targets THIS phone, so one
     // shared ws-scrcpy serves all of them. Forwarded verbatim through the per-phone tunnel.
